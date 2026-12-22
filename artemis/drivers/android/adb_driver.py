@@ -86,7 +86,8 @@ class AndroidAdbDriver(BaseDeviceDriver):
         self._width = width
         self._height = height
         self._device: AdbDevice | None = None
-        self._recording_process: asyncio.subprocess.Process | None = None
+        self._scrcpy_process: asyncio.subprocess.Process | None = None
+        self._recording_mkv_path: Path | None = None
         self._recording_output_path: Path | None = None
 
     @property
@@ -113,7 +114,7 @@ class AndroidAdbDriver(BaseDeviceDriver):
 
     async def disconnect(self) -> None:
         """Clean up ongoing recordings and tunnels."""
-        if self._recording_process:
+        if self._scrcpy_process:
             await self.stop_video_recording()
         if self._ui_adb_client and hasattr(self._ui_adb_client, "disconnect"):
             await asyncio.to_thread(self._ui_adb_client.disconnect)
@@ -461,13 +462,18 @@ class AndroidAdbDriver(BaseDeviceDriver):
 
     async def stop_video_recording(self) -> str | None:
         """Stops background video capture and returns local recording file path."""
-        if hasattr(self, "_scrcpy_process") and self._scrcpy_process:
+        if self._scrcpy_process:
             try:
                 self._scrcpy_process.terminate()
                 await asyncio.wait_for(self._scrcpy_process.wait(), timeout=5.0)
-            except (TimeoutError, ProcessLookupError, OSError) as e:
-                # Already exited, or did not stop within the timeout; a lingering
-                # scrcpy may keep the MKV file locked on Windows.
+            except TimeoutError:
+                # terminate() timed out; force-kill so a lingering scrcpy cannot
+                # keep the MKV file locked on Windows.
+                logger.debug("scrcpy process did not terminate cleanly; force-killing it")
+                self._scrcpy_process.kill()
+                await self._scrcpy_process.wait()
+            except (ProcessLookupError, OSError) as e:
+                # Already exited.
                 logger.debug(f"scrcpy process did not terminate cleanly: {e}")
             self._scrcpy_process = None
 

@@ -443,6 +443,28 @@ def test_trace_store_device_serial(temp_trace_env):
     assert read_back["device_serial"] == "updated-serial"
 
 
+def test_mobile_manage_task_rejects_traversal_trace_id(temp_trace_env):
+    """A caller-supplied trace_id that tries to escape TRACES_DIR is rejected, not probed."""
+    with pytest.raises(ValueError):
+        mobile_manage_task(action="status", trace_id="../escape")
+    with pytest.raises(ValueError):
+        mobile_manage_task(action="status", trace_id="C:\\Windows")
+
+
+@pytest.mark.asyncio
+async def test_mobile_inspect_trace_rejects_traversal_trace_id(temp_trace_env):
+    """The inspect tool resolves the trace dir only after the shared guard rejects escape attempts."""
+    # mobile_inspect_trace checks for the data engine database before resolving the
+    # trace dir, so place a stub db so the adversarial trace_id reaches the guard.
+    db_path = os.path.join(temp_trace_env, "data_engine.db")
+    with open(db_path, "w", encoding="utf-8") as f:
+        f.write("")
+    with pytest.raises(ValueError):
+        await mobile_inspect_trace(action="view_summary", trace_id="../escape")
+    with pytest.raises(ValueError):
+        await mobile_inspect_trace(action="view_summary", trace_id="/etc")
+
+
 @pytest.mark.asyncio
 async def test_mcp_server_auto_registers_tools():
     """Verify that importing mcp_server.base auto-registers all mobile tools without manual tools import."""

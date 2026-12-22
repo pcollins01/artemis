@@ -31,7 +31,9 @@ from contextlib import contextmanager
 import json
 import logging
 import os
+import re
 import time
+from pathlib import Path
 from typing import Any
 import uuid
 
@@ -193,8 +195,38 @@ def _status_lock(path: str):
             )
 
 
+_TRACE_ID_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$")
+_WINDOWS_RESERVED_DEVICE_NAMES = frozenset(
+    {"CON", "PRN", "AUX", "NUL"}
+    | {f"COM{i}" for i in range(1, 10)}
+    | {f"LPT{i}" for i in range(1, 10)}
+)
+
+
+def _validate_trace_id(trace_id: str) -> str:
+    """Validate a caller-supplied ``trace_id`` before it touches the filesystem.
+
+    ``trace_id`` becomes a single path segment under ``TRACES_DIR``, so it must
+    be a short alphanumeric identifier (optionally with dots, underscores, or
+    hyphens after the first character): no path separators, no ``..``, no
+    absolute or rooted paths, no leading dot, and no Windows reserved device
+    names. The resolved directory must also stay inside ``TRACES_DIR`` (which
+    additionally defeats symlink escapes).
+    """
+    if not isinstance(trace_id, str) or not _TRACE_ID_RE.match(trace_id):
+        raise ValueError(f"Invalid trace_id: {trace_id!r}")
+    if trace_id.split(".", 1)[0].upper() in _WINDOWS_RESERVED_DEVICE_NAMES:
+        raise ValueError(f"Invalid trace_id: {trace_id!r}")
+    base = Path(TRACES_DIR).resolve()
+    candidate = (base / trace_id).resolve()
+    if candidate == base or not candidate.is_relative_to(base):
+        raise ValueError(f"Invalid trace_id: {trace_id!r}")
+    return trace_id
+
+
 def get_trace_dir(trace_id: str) -> str:
     """Returns the absolute path to the directory for a given trace_id."""
+    _validate_trace_id(trace_id)
     return os.path.join(TRACES_DIR, trace_id)
 
 

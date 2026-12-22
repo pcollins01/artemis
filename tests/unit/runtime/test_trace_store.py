@@ -228,3 +228,62 @@ def test_trace_paths(temp_trace_env):
     assert trace_store.get_trace_notes_dir(trace_id) == os.path.join(trace_dir, "notes")
     assert trace_store.get_trace_stdout_log_path(trace_id) == os.path.join(trace_dir, "stdout.log")
     assert trace_store.get_trace_stderr_log_path(trace_id) == os.path.join(trace_dir, "stderr.log")
+
+
+@pytest.mark.parametrize(
+    "trace_id",
+    [
+        "ok-trace",
+        "sess-1",
+        "t1",
+        "t9",
+        "a.b-c_d",
+        str(uuid.uuid4()),
+    ],
+)
+def test_valid_trace_ids_resolve_inside_traces_dir(temp_trace_env, trace_id):
+    assert trace_store.get_trace_dir(trace_id) == os.path.join(temp_trace_env, trace_id)
+
+
+@pytest.mark.parametrize(
+    "trace_id",
+    [
+        "../escape",
+        "..\\escape",
+        "a/b",
+        "a\\b",
+        "/etc",
+        "C:\\Windows",
+        "",
+        ".",
+        "..",
+        ".hidden",
+        "CON",
+        "a\x00b",
+    ],
+)
+def test_adversarial_trace_ids_are_rejected(temp_trace_env, trace_id):
+    with pytest.raises(ValueError):
+        trace_store.get_trace_dir(trace_id)
+    with pytest.raises(ValueError):
+        trace_store.read_status(trace_id)
+    with pytest.raises(ValueError):
+        trace_store.init_trace(trace_id, "desc", "Flash")
+
+
+def test_path_traversal_never_writes_outside_traces_dir(monkeypatch):
+    """An adversarial trace_id fails before any directory is created outside TRACES_DIR."""
+    sandbox = tempfile.mkdtemp()
+    traces_dir = os.path.join(sandbox, "traces")
+    os.makedirs(traces_dir)
+    monkeypatch.setattr(trace_store, "TRACES_DIR", traces_dir)
+    try:
+        with pytest.raises(ValueError):
+            trace_store.init_trace("../escape", "desc", "Flash")
+        with pytest.raises(ValueError):
+            trace_store.init_trace("..\\escape", "desc", "Flash")
+        # Only the traces dir itself exists inside the sandbox; nothing escaped.
+        assert sorted(os.listdir(sandbox)) == ["traces"]
+        assert os.listdir(traces_dir) == []
+    finally:
+        shutil.rmtree(sandbox, ignore_errors=True)

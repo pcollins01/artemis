@@ -199,3 +199,47 @@ async def test_find_element_prefers_fresh_bounds_over_stale_center():
 
     assert error is None
     assert center == [140, 1820]
+
+
+@pytest.mark.asyncio
+async def test_disconnect_stops_active_scrcpy_recording():
+    """disconnect() must terminate an in-flight scrcpy recording, not leak it."""
+    driver = AndroidAdbDriver(
+        device_id="emulator-5554",
+        adb_client=MagicMock(),
+        width=1080,
+        height=2400,
+    )
+    process = MagicMock()
+    process.terminate = MagicMock()
+    process.wait = AsyncMock()
+    driver._scrcpy_process = process
+
+    await driver.disconnect()
+
+    process.terminate.assert_called_once()
+    process.wait.assert_awaited_once()
+    assert driver._scrcpy_process is None
+
+
+@pytest.mark.asyncio
+async def test_disconnect_kills_scrcpy_that_ignores_terminate():
+    """A scrcpy that survives terminate() is force-killed so recording.mkv stays unlocked."""
+    driver = AndroidAdbDriver(
+        device_id="emulator-5554",
+        adb_client=MagicMock(),
+        width=1080,
+        height=2400,
+    )
+    process = MagicMock()
+    process.terminate = MagicMock()
+    process.kill = MagicMock()
+    process.wait = AsyncMock(side_effect=[TimeoutError, None])
+    driver._scrcpy_process = process
+
+    await driver.disconnect()
+
+    process.terminate.assert_called_once()
+    process.kill.assert_called_once()
+    assert process.wait.await_count == 2
+    assert driver._scrcpy_process is None
